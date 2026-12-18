@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ponte de Projetos — enviar e receber</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:#eef4ff;color:#16233f}
+  header{background:#1d4ed8;color:#fff;padding:18px 16px}
+  header h1{margin:0;font-size:22px}
+  header p{margin:6px 0 0;font-size:14px;opacity:.92}
+  main{max-width:860px;margin:0 auto;padding:16px}
+  .card{background:#fff;border:1px solid #d7e2f5;border-radius:14px;padding:16px;margin-bottom:16px;box-shadow:0 1px 4px rgba(20,40,90,.06)}
+  h2{margin:0 0 10px;font-size:17px}
+  label{display:block;font-size:13px;font-weight:600;margin:10px 0 4px}
+  input[type=text],input[type=email],input[type=password],textarea{width:100%;padding:10px;border:1px solid #b9c9e8;border-radius:10px;font-size:15px;font-family:inherit}
+  textarea{min-height:74px;resize:vertical}
+  .drop{border:2px dashed #7ea2e8;border-radius:14px;padding:28px 16px;text-align:center;background:#f5f9ff;cursor:pointer}
+  .drop.over{background:#e2edff;border-color:#1d4ed8}
+  .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+  button{border:0;border-radius:10px;padding:12px 18px;font-size:15px;font-weight:600;cursor:pointer;background:#e2edff;color:#1d4ed8}
+  button.primary{background:#1d4ed8;color:#fff}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  .item{border:1px solid #d7e2f5;border-radius:12px;padding:12px;margin-top:10px}
+  .item .name{font-weight:700;word-break:break-all}
+  .meta{font-size:12px;color:#5b6d8f;margin-top:2px}
+  .warn{background:#fff7e0;border:1px solid #f0d48a;border-radius:12px;padding:12px;font-size:14px}
+  .ok{background:#e7f7ec;border:1px solid #9fd8ae;border-radius:12px;padding:12px;font-size:14px;display:none}
+  .muted{color:#5b6d8f;font-size:13px}
+  .badge{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;font-weight:700;background:#e2edff;color:#1d4ed8}
+  .badge.done{background:#e7f7ec;color:#177245}
+</style>
+</head>
+<body>
+<header>
+  <h1>🌉 Ponte de Projetos</h1>
+  <p>Envie os arquivos do seu projeto para o Wander e baixe a resposta aqui mesmo.</p>
+</header>
+<main>
+  <div class="card" id="loginCard">
+    <h2>Entrar</h2>
+    <p class="muted">Use o mesmo e-mail e senha da sua conta do Rumo à Matias. Se ainda não tem conta, crie uma abaixo.</p>
+    <label for="email">E-mail</label>
+    <input type="email" id="email" autocomplete="email">
+    <label for="senha">Senha</label>
+    <input type="password" id="senha" autocomplete="current-password">
+    <div class="row">
+      <button class="primary" id="entrar" type="button">Entrar</button>
+      <button id="criar" type="button">Criar conta</button>
+    </div>
+    <p class="muted" id="loginMsg"></p>
+  </div>
+
+  <div id="app" style="display:none">
+    <div class="card">
+      <p class="muted" id="quem"></p>
+      <h2>Enviar um projeto</h2>
+      <label for="proj">Nome do projeto</label>
+      <input type="text" id="proj" placeholder="Ex.: Sistema de controle de estoque">
+      <label for="msg">Mensagem para o Wander</label>
+      <textarea id="msg" placeholder="O que você quer que eu faça com esses arquivos?"></textarea>
+      <label>Arquivos</label>
+      <div class="drop" id="drop"><strong>Arraste os arquivos ou a pasta do projeto para cá</strong><p class="muted">ou toque para escolher</p></div>
+      <input type="file" id="picker" multiple hidden>
+      <input type="file" id="folderPicker" webkitdirectory hidden>
+      <div class="row">
+        <button id="pickFiles" type="button">Escolher arquivos</button>
+        <button id="pickFolder" type="button">Escolher uma pasta</button>
+      </div>
+      <p class="muted" id="summary">Nenhum arquivo ainda.</p>
+      <div id="list"></div>
+      <div class="warn">⚠️ Envie só o que é do <strong>seu projeto</strong>. Nada de documento interno ou confidencial da empresa.</div>
+      <div class="row">
+        <button class="primary" id="enviar" type="button" disabled>Enviar para o Wander</button>
+        <button id="sair" type="button">Sair da conta</button>
+      </div>
+      <p class="ok" id="done"></p>
+    </div>
+
+    <div class="card">
+      <h2>Meus envios e respostas</h2>
+      <div class="row"><button id="atualizar" type="button">Atualizar lista</button></div>
+      <div id="envios"><p class="muted">Carregando...</p></div>
+    </div>
+  </div>
+</main>
+<script>
+"use strict";
+var SUPABASE_URL = "https://wxcpxjisvuiugmhcoafq.supabase.co";
+var SUPABASE_KEY = "sb_publishable_VPelQO_9rBsxTc-7fwMJfw_rDbOCYGZ";
+var $ = function(id){ return document.getElementById(id); };
+var sessao = null;
+try { sessao = JSON.parse(localStorage.getItem("ponte-sessao") || "null"); } catch(e){ sessao = null; }
+var items = [];
+var SKIP = ["node_modules",".git",".venv","__pycache__","dist","build",".next","target"];
+
+function esc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+function fmtSize(n){ if(n<1024) return n+" B"; if(n<1048576) return (n/1024).toFixed(1).replace(".",",")+" KB"; return (n/1048576).toFixed(2).replace(".",",")+" MB"; }
+function slug(s){ return (s||"projeto").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"") || "projeto"; }
+
+function api(path, opts){
+  opts = opts || {};
+  opts.headers = Object.assign({apikey: SUPABASE_KEY, "Content-Type":"application/json"},
+    sessao ? {Authorization: "Bearer " + sessao.access_token} : {}, opts.headers || {});
+  return fetch(SUPABASE_URL + path, opts).then(function(r){
+    return r.text().then(function(t){
+      var data = null; try { data = t ? JSON.parse(t) : null; } catch(e){}
+      if(!r.ok) throw new Error((data && (data.msg || data.message || data.error_description)) || ("erro " + r.status));
+      return data;
+    });
+  });
+}
+function salvarSessao(s){ sessao = s; if(s) localStorage.setItem("ponte-sessao", JSON.stringify(s)); else localStorage.removeItem("ponte-sessao"); mostrar(); }
+function mostrar(){
+  var logado = !!(sessao && sessao.user);
+  $("loginCard").style.display = logado ? "none" : "block";
+  $("app").style.display = logado ? "block" : "none";
+  if(logado){ $("quem").textContent = "Conectado como " + sessao.user.email; carregarEnvios(); }
+}
+$("entrar").addEventListener("click", function(){
+  $("loginMsg").textContent = "Entrando...";
+  api("/auth/v1/token?grant_type=password", {method:"POST", body: JSON.stringify({email:$("email").value.trim(), password:$("senha").value})})
+    .then(function(s){ salvarSessao(s); })
+    .catch(function(e){ $("loginMsg").textContent = "Não consegui entrar: " + e.message + ". Se é a primeira vez, toque em Criar conta."; });
+});
+$("criar").addEventListener("click", function(){
+  $("loginMsg").textContent = "Criando conta...";
+  api("/auth/v1/signup", {method:"POST", body: JSON.stringify({email:$("email").value.trim(), password:$("senha").value})})
+    .then(function(s){
+      if(s && s.access_token) salvarSessao(s);
+      else $("loginMsg").textContent = "Conta criada! Confirme pelo link que chegou no seu e-mail e depois toque em Entrar.";
+    })
+    .catch(function(e){ $("loginMsg").textContent = "Não consegui criar: " + e.message; });
+});
+$("sair").addEventListener("click", function(){ salvarSessao(null); });
+
+// arquivos
+function addFiles(fileList, paths){
+  for(var i=0;i<fileList.length;i++){
+    var f = fileList[i];
+    var path = (paths && paths[i]) || f.webkitRelativePath || f.name;
+    var parts = path.split("/");
+    if(parts.some(function(p){ return SKIP.indexOf(p) >= 0 || (p.charAt(0)==="." && p.length>1); })) continue;
+    if(items.some(function(it){ return it.path===path && it.file.size===f.size; })) continue;
+    items.push({path:path, file:f, note:""});
+  }
+  render();
+}
+function render(){
+  var total = items.reduce(function(s,it){ return s+it.file.size; },0);
+  $("summary").textContent = items.length ? items.length + " arquivo(s), " + fmtSize(total) + " no total." + (total>50*1048576 ? " ⚠️ Pacote grande: o envio pode demorar." : "") : "Nenhum arquivo ainda.";
+  $("enviar").disabled = items.length===0;
+  $("list").innerHTML = items.map(function(it,idx){
+    return '<div class="item"><div class="name">'+esc(it.path)+'</div><div class="meta">'+fmtSize(it.file.size)+'</div>'
+      + '<input type="text" placeholder="Observação (opcional)" value="'+esc(it.note)+'" data-note="'+idx+'" style="width:100%;padding:8px;border:1px solid #b9c9e8;border-radius:8px;margin-top:6px">'
+      + '<div class="row"><button type="button" data-remove="'+idx+'">Remover</button></div></div>';
+  }).join("");
+  Array.prototype.forEach.call(document.querySelectorAll("[data-note]"), function(inp){
+    inp.addEventListener("input", function(){ items[Number(inp.getAttribute("data-note"))].note = inp.value; });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-remove]"), function(btn){
+    btn.addEventListener("click", function(){ items.splice(Number(btn.getAttribute("data-remove")),1); render(); });
+  });
+}
+var drop = $("drop");
+["dragenter","dragover"].forEach(function(ev){ drop.addEventListener(ev,function(e){e.preventDefault();drop.classList.add("over");}); });
+["dragleave","drop"].forEach(function(ev){ drop.addEventListener(ev,function(e){e.preventDefault();drop.classList.remove("over");}); });
+drop.addEventListener("click", function(){ $("picker").click(); });
+$("pickFiles").addEventListener("click", function(){ $("picker").click(); });
+$("pickFolder").addEventListener("click", function(){ $("folderPicker").click(); });
+$("picker").addEventListener("change", function(){ addFiles(this.files); this.value=""; });
+$("folderPicker").addEventListener("change", function(){ addFiles(this.files); this.value=""; });
+drop.addEventListener("drop", function(e){
+  var dt = e.dataTransfer, entries = [];
+  if(dt.items) for(var i=0;i<dt.items.length;i++){ var en = dt.items[i].webkitGetAsEntry && dt.items[i].webkitGetAsEntry(); if(en) entries.push(en); }
+  if(!entries.length){ addFiles(dt.files); return; }
+  var pending=0, collected=[];
+  function walk(entry,prefix){
+    if(entry.isFile){ pending++; entry.file(function(f){ collected.push({f:f,path:prefix+entry.name}); if(--pending===0) finish(); }, function(){ if(--pending===0) finish(); }); }
+    else if(entry.isDirectory){ pending++; var reader=entry.createReader();
+      (function readAll(){ reader.readEntries(function(list){ if(!list.length){ if(--pending===0) finish(); return; } list.forEach(function(en){ walk(en,prefix+entry.name+"/"); }); readAll(); }, function(){ if(--pending===0) finish(); }); })();
+    }
+  }
+  function finish(){ addFiles(collected.map(function(c){return c.f;}), collected.map(function(c){return c.path;})); }
+  entries.forEach(function(en){ walk(en,""); });
+});
+
+// zip sem compressão
+var CRC_TABLE=null;
+function crc32(bytes){
+  if(!CRC_TABLE){ CRC_TABLE=new Int32Array(256); for(var n=0;n<256;n++){ var c=n; for(var k=0;k<8;k++) c=(c&1)?(0xEDB88320^(c>>>1)):(c>>>1); CRC_TABLE[n]=c; } }
+  var crc=-1; for(var i=0;i<bytes.length;i++) crc=(crc>>>8)^CRC_TABLE[(crc^bytes[i])&0xFF];
+  return (crc^-1)>>>0;
+}
+function makeZip(entries){
+  var enc=new TextEncoder(), chunks=[], central=[], offset=0, now=new Date();
+  var dosTime=((now.getHours()&31)<<11)|((now.getMinutes()&63)<<5)|((Math.floor(now.getSeconds()/2))&31);
+  var dosDate=(((Math.max(0,now.getFullYear()-1980))&127)<<9)|(((now.getMonth()+1)&15)<<5)|(now.getDate()&31);
+  entries.forEach(function(en){
+    var nameBytes=enc.encode(en.name), crc=crc32(en.data);
+    var local=new DataView(new ArrayBuffer(30));
+    local.setUint32(0,0x04034b50,true); local.setUint16(4,20,true); local.setUint16(6,0x0800,true);
+    local.setUint16(10,dosTime,true); local.setUint16(12,dosDate,true);
+    local.setUint32(14,crc,true); local.setUint32(18,en.data.length,true); local.setUint32(22,en.data.length,true);
+    local.setUint16(26,nameBytes.length,true);
+    chunks.push(new Uint8Array(local.buffer),nameBytes,en.data);
+    var cen=new DataView(new ArrayBuffer(46));
+    cen.setUint32(0,0x02014b50,true); cen.setUint16(4,20,true); cen.setUint16(6,20,true); cen.setUint16(8,0x0800,true);
+    cen.setUint16(12,dosTime,true); cen.setUint16(14,dosDate,true);
+    cen.setUint32(16,crc,true); cen.setUint32(20,en.data.length,true); cen.setUint32(24,en.data.length,true);
+    cen.setUint16(28,nameBytes.length,true); cen.setUint32(42,offset,true);
+    central.push(new Uint8Array(cen.buffer),nameBytes);
+    offset+=30+nameBytes.length+en.data.length;
+  });
+  var centralSize=central.reduce(function(s,c){return s+c.length;},0);
+  var end=new DataView(new ArrayBuffer(22));
+  end.setUint32(0,0x06054b50,true); end.setUint16(8,entries.length,true); end.setUint16(10,entries.length,true);
+  end.setUint32(12,centralSize,true); end.setUint32(16,offset,true);
+  return new Blob(chunks.concat(central,[new Uint8Array(end.buffer)]),{type:"application/zip"});
+}
+
+$("enviar").addEventListener("click", function(){
+  var btn=this; btn.disabled=true; btn.textContent="Enviando...";
+  var proj=$("proj").value.trim()||"Projeto sem nome";
+  var msg=$("msg").value.trim();
+  var when=new Date();
+  var enc=new TextEncoder();
+  var readme="# "+proj+"\n\nEnviado pela Ponte de Projetos em "+when.toLocaleString("pt-BR")+".\n\n## Mensagem\n\n"+(msg||"(sem mensagem)")+"\n\n## Arquivos ("+items.length+")\n\n"
+    +items.map(function(it){return "- `"+it.path+"` ("+fmtSize(it.file.size)+")"+(it.note?" — "+it.note:"");}).join("\n")+"\n";
+  Promise.all(items.map(function(it){ return it.file.arrayBuffer().then(function(b){ return {name:it.path,data:new Uint8Array(b)}; }); }))
+  .then(function(entries){
+    entries.unshift({name:"LEIA-ME-ponte.md",data:enc.encode(readme)});
+    var blob=makeZip(entries);
+    var nome="ponte-"+slug(proj)+"-"+when.getTime()+".zip";
+    var caminho=sessao.user.id+"/envios/"+nome;
+    return fetch(SUPABASE_URL+"/storage/v1/object/ponte/"+caminho,{
+      method:"POST",
+      headers:{apikey:SUPABASE_KEY,Authorization:"Bearer "+sessao.access_token,"Content-Type":"application/zip"},
+      body:blob
+    }).then(function(r){ if(!r.ok) return r.text().then(function(t){ throw new Error("upload: "+t); }); })
+    .then(function(){
+      return api("/rest/v1/envios",{method:"POST",headers:{Prefer:"return=representation"},
+        body:JSON.stringify({projeto:proj,mensagem:msg,arquivos:[{caminho:caminho,nome:nome,tamanho:blob.size}]})});
+    }).then(function(){ return nome; });
+  }).then(function(nome){
+    var done=$("done"); done.style.display="block";
+    done.textContent="✅ Enviado! ("+nome+") Agora me avisa aqui na conversa que eu pego e trabalho nele. A resposta aparece aqui embaixo, em Meus envios e respostas.";
+    items=[]; render(); carregarEnvios();
+  }).catch(function(e){
+    alert("Não consegui enviar: "+e.message);
+  }).then(function(){ btn.disabled=items.length===0; btn.textContent="Enviar para o Wander"; });
+});
+
+function baixar(caminho, nome){
+  fetch(SUPABASE_URL+"/storage/v1/object/ponte/"+caminho,{
+    headers:{apikey:SUPABASE_KEY,Authorization:"Bearer "+sessao.access_token}
+  }).then(function(r){ if(!r.ok) throw new Error("erro "+r.status); return r.blob(); })
+  .then(function(blob){
+    var a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=nome||caminho.split("/").pop();
+    document.body.appendChild(a); a.click(); a.remove();
+  }).catch(function(e){ alert("Não consegui baixar: "+e.message); });
+}
+function carregarEnvios(){
+  if(!sessao) return;
+  api("/rest/v1/envios?select=*&order=criado_em.desc").then(function(envios){
+    return api("/storage/v1/object/list/ponte",{method:"POST",
+      body:JSON.stringify({prefix:sessao.user.id+"/respostas",limit:100})})
+      .catch(function(){ return []; })
+      .then(function(respostas){ return {envios:envios||[], respostas:respostas||[]}; });
+  }).then(function(d){
+    if(!d.envios.length){ $("envios").innerHTML='<p class="muted">Nenhum envio ainda.</p>'; return; }
+    $("envios").innerHTML=d.envios.map(function(ev){
+      var resp=d.respostas.filter(function(r){ return r.name && r.name.indexOf(ev.id)===0; });
+      var html='<div class="item"><div class="name">'+esc(ev.projeto)+' <span class="badge'+(ev.status==="respondido"?" done":"")+'">'+esc(ev.status)+'</span></div>'
+        +'<div class="meta">Enviado em '+new Date(ev.criado_em).toLocaleString("pt-BR")+'</div>';
+      if(ev.mensagem) html+='<p style="font-size:14px;margin:8px 0 0">'+esc(ev.mensagem)+'</p>';
+      if(ev.resposta) html+='<p style="font-size:14px;margin:8px 0 0"><strong>Resposta do Wander:</strong> '+esc(ev.resposta)+'</p>';
+      html+='<div class="row">';
+      (ev.arquivos||[]).forEach(function(a){ html+='<button type="button" data-baixar="'+esc(a.caminho)+'" data-nome="'+esc(a.nome||"")+'">Baixar meu envio</button>'; });
+      resp.forEach(function(r){ html+='<button type="button" class="primary" data-baixar="'+esc(sessao.user.id+"/respostas/"+r.name)+'" data-nome="'+esc(r.name)+'">Baixar resposta</button>'; });
+      html+='</div></div>';
+      return html;
+    }).join("");
+    Array.prototype.forEach.call(document.querySelectorAll("[data-baixar]"), function(btn){
+      btn.addEventListener("click", function(){ baixar(btn.getAttribute("data-baixar"), btn.getAttribute("data-nome")); });
+    });
+  }).catch(function(e){
+    $("envios").innerHTML='<p class="muted">Não consegui carregar: '+esc(e.message)+'</p>';
+  });
+}
+$("atualizar").addEventListener("click", carregarEnvios);
+mostrar();
+</script>
+</body>
+</html>
