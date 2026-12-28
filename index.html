@@ -15,7 +15,8 @@
   h2{margin:0 0 10px;font-size:17px}
   label{display:block;font-size:13px;font-weight:600;margin:10px 0 4px}
   input[type=text],input[type=email],input[type=password],textarea{width:100%;padding:10px;border:1px solid #b9c9e8;border-radius:10px;font-size:15px;font-family:inherit}
-  textarea{min-height:74px;resize:vertical}
+  textarea{min-height:110px;resize:vertical}
+  textarea.codigo{min-height:320px;font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;font-size:13px;line-height:1.45;white-space:pre;overflow:auto}
   .drop{border:2px dashed #7ea2e8;border-radius:14px;padding:28px 16px;text-align:center;background:#f5f9ff;cursor:pointer}
   .drop.over{background:#e2edff;border-color:#1d4ed8}
   .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
@@ -59,7 +60,12 @@
       <label for="proj">Nome do projeto</label>
       <input type="text" id="proj" placeholder="Ex.: Sistema de controle de estoque">
       <label for="msg">Mensagem para o Wander</label>
-      <textarea id="msg" placeholder="O que você quer que eu faça com esses arquivos?"></textarea>
+      <textarea id="msg" placeholder="O que você quer que eu faça? Pode escrever uma descrição longa aqui."></textarea>
+      <label for="codigoNome">Código ou texto longo colado (opcional)</label>
+      <input type="text" id="codigoNome" placeholder="Nome do código/arquivo, ex.: App.tsx, tela-inicial.html, descricao-do-problema.txt">
+      <textarea id="codigo" class="codigo" spellcheck="false" placeholder="Cole aqui um código grande ou uma descrição longa, do tamanho que precisar. Ele vai junto no mesmo envio, como arquivo de texto, sem você precisar criar arquivo nem ZIP."></textarea>
+      <p class="muted" id="codigoInfo">Nenhum código/texto colado ainda.</p>
+      <div class="row"><button id="limparCodigo" type="button">Limpar código/texto colado</button></div>
       <label>Arquivos</label>
       <div class="drop" id="drop"><strong>Arraste os arquivos ou a pasta do projeto para cá</strong><p class="muted">ou toque para escolher · também pode colar arquivos/imagens com Ctrl+V · sem gerar ZIP</p></div>
       <input type="file" id="picker" multiple hidden>
@@ -151,7 +157,7 @@ function addFiles(fileList, paths){
 function render(){
   var total = items.reduce(function(s,it){ return s+it.file.size; },0);
   $("summary").textContent = items.length ? items.length + " arquivo(s), " + fmtSize(total) + " no total. Eles sobem um a um, direto, sem ZIP." + (total>50*1048576 ? " ⚠️ Envio grande: pode demorar." : "") : "Nenhum arquivo ainda. Você também pode enviar só a mensagem/texto.";
-  $("enviar").disabled = items.length===0 && !$("msg").value.trim();
+  $("enviar").disabled = items.length===0 && !$("msg").value.trim() && !$("codigo").value.trim();
   $("list").innerHTML = items.map(function(it,idx){
     return '<div class="item"><div class="name">'+esc(it.path)+'</div><div class="meta">'+fmtSize(it.file.size)+'</div>'
       + '<input type="text" placeholder="Observação (opcional)" value="'+esc(it.note)+'" data-note="'+idx+'" style="width:100%;padding:8px;border:1px solid #b9c9e8;border-radius:8px;margin-top:6px">'
@@ -173,6 +179,13 @@ $("pickFolder").addEventListener("click", function(){ $("folderPicker").click();
 $("picker").addEventListener("change", function(){ addFiles(this.files); this.value=""; });
 $("folderPicker").addEventListener("change", function(){ addFiles(this.files); this.value=""; });
 $("msg").addEventListener("input", render);
+function atualizarCodigoInfo(){
+  var v=$("codigo").value;
+  $("codigoInfo").textContent = v.trim() ? ("Código/texto colado: "+v.split("\n").length+" linha(s), "+v.length.toLocaleString("pt-BR")+" caracteres. Vai junto no envio como arquivo de texto.") : "Nenhum código/texto colado ainda.";
+  render();
+}
+$("codigo").addEventListener("input", atualizarCodigoInfo);
+$("limparCodigo").addEventListener("click", function(){ $("codigo").value=""; $("codigoNome").value=""; atualizarCodigoInfo(); });
 document.addEventListener("paste", function(e){
   if(!sessao || !e.clipboardData || !e.clipboardData.files || !e.clipboardData.files.length) return;
   addFiles(e.clipboardData.files);
@@ -217,12 +230,15 @@ $("enviar").addEventListener("click", function(){
   var btn=this;
   var proj=$("proj").value.trim()||"Projeto sem nome";
   var msg=$("msg").value.trim();
-  if(!items.length && !msg){ alert("Anexe pelo menos um arquivo ou escreva uma mensagem."); return; }
+  var codigo=$("codigo").value;
+  var codigoNome=($("codigoNome").value.trim()||"codigo-colado.txt").replace(/[\\/:*?"<>|]/g,"-");
+  if(codigo.trim() && codigoNome.indexOf(".")===-1) codigoNome += ".txt";
+  if(!items.length && !msg && !codigo.trim()){ alert("Anexe pelo menos um arquivo, escreva uma mensagem ou cole um código/texto."); return; }
   btn.disabled=true; btn.textContent="Enviando...";
   $("done").style.display="none";
   var when=new Date();
   var pasta=sessao.user.id+"/envios/"+when.getTime()+"-"+slug(proj);
-  var readme="# "+proj+"\n\nEnviado pela Ponte de Projetos em "+when.toLocaleString("pt-BR")+".\n\n## Mensagem\n\n"+(msg||"(sem mensagem)")+"\n\n## Arquivos ("+items.length+")\n\n"
+  var readme="# "+proj+"\n\nEnviado pela Ponte de Projetos em "+when.toLocaleString("pt-BR")+".\n\n## Mensagem\n\n"+(msg||"(sem mensagem)")+"\n\n"+(codigo.trim()?"## Código/texto colado\n\nArquivo: `"+codigoNome+"` ("+codigo.split("\n").length+" linhas, "+codigo.length+" caracteres)\n\n":"")+"## Arquivos anexados ("+items.length+")\n\n"
     +items.map(function(it){return "- `"+it.path+"` ("+fmtSize(it.file.size)+")"+(it.note?" — "+it.note:"");}).join("\n")+"\n";
   var enviados=[];
   garantirSessao().then(function(){
@@ -242,6 +258,12 @@ $("enviar").addEventListener("click", function(){
     }
     return proximo(0);
   }).then(function(){
+    if(!codigo.trim()) return null;
+    $("progresso").textContent="Enviando código/texto colado: "+codigoNome;
+    var caminhoCodigo=pasta+"/arquivos/"+caminhoSeguro(codigoNome);
+    return subirArquivo(caminhoCodigo, new Blob([codigo],{type:"text/plain;charset=utf-8"}), "text/plain;charset=utf-8")
+      .then(function(){ enviados.push({caminho:caminhoCodigo,nome:codigoNome,tamanho:new Blob([codigo]).size,observacao:"código/texto colado no campo multilinha"}); });
+  }).then(function(){
     $("progresso").textContent="Registrando o envio...";
     var caminhoLeia=pasta+"/LEIA-ME-ponte.md";
     return subirArquivo(caminhoLeia, new Blob([readme],{type:"text/markdown"}), "text/markdown")
@@ -253,12 +275,12 @@ $("enviar").addEventListener("click", function(){
   }).then(function(){
     $("progresso").textContent="";
     var done=$("done"); done.style.display="block";
-    done.textContent="✅ Enviado direto, sem ZIP: "+items.length+" arquivo(s) do projeto \""+proj+"\". Agora me avisa aqui na conversa que eu pego e trabalho nele. A resposta aparece aqui embaixo, em Meus envios e respostas.";
-    items=[]; $("msg").value=""; render(); carregarEnvios();
+    done.textContent="✅ Enviado direto, sem ZIP: "+items.length+" arquivo(s)"+(codigo.trim()?" + código/texto colado ("+codigoNome+")":"")+" do projeto \""+proj+"\". Agora me avisa aqui na conversa que eu pego e trabalho nele. A resposta aparece aqui embaixo, em Meus envios e respostas.";
+    items=[]; $("msg").value=""; $("codigo").value=""; $("codigoNome").value=""; atualizarCodigoInfo(); carregarEnvios();
   }).catch(function(e){
     $("progresso").textContent="";
     alert("Não consegui concluir o envio: "+e.message+"\n\nSeus arquivos continuam selecionados aqui. Confira a conexão e toque em Enviar de novo.");
-  }).then(function(){ btn.disabled=items.length===0 && !$("msg").value.trim(); btn.textContent="Enviar para o Wander"; });
+  }).then(function(){ btn.disabled=items.length===0 && !$("msg").value.trim() && !$("codigo").value.trim(); btn.textContent="Enviar para o Wander"; });
 });
 
 function baixar(caminho, nome){
