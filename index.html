@@ -31,6 +31,7 @@
   .muted{color:#5b6d8f;font-size:13px}
   .badge{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;font-weight:700;background:#e2edff;color:#1d4ed8}
   .badge.done{background:#e7f7ec;color:#177245}
+  pre.resposta{white-space:pre-wrap;word-break:break-word;background:#f5f9ff;border:1px solid #d7e2f5;border-radius:12px;padding:12px;font-size:13px;max-height:420px;overflow:auto}
 </style>
 </head>
 <body>
@@ -306,15 +307,43 @@ function carregarEnvios(){
       var html='<div class="item"><div class="name">'+esc(ev.projeto)+' <span class="badge'+(ev.status==="respondido"?" done":"")+'">'+esc(ev.status)+'</span></div>'
         +'<div class="meta">Enviado em '+new Date(ev.criado_em).toLocaleString("pt-BR")+'</div>';
       if(ev.mensagem) html+='<p style="font-size:14px;margin:8px 0 0">'+esc(ev.mensagem)+'</p>';
-      if(ev.resposta) html+='<p style="font-size:14px;margin:8px 0 0"><strong>Resposta do Wander:</strong> '+esc(ev.resposta)+'</p>';
+      if(ev.resposta) html+='<p style="font-size:14px;margin:8px 0 0"><strong>Resposta do Wander:</strong></p><pre class="resposta">'+esc(ev.resposta)+'</pre><div class="row"><button type="button" data-copiar-resposta="'+esc(ev.id)+'">Copiar resposta</button></div>';
       html+='<div class="row">';
-      (ev.arquivos||[]).forEach(function(a){ html+='<button type="button" data-baixar="'+esc(a.caminho)+'" data-nome="'+esc((a.nome||"arquivo").split("/").pop())+'">Baixar '+esc(a.nome||"arquivo")+'</button>'; });
-      resp.forEach(function(r){ html+='<button type="button" class="primary" data-baixar="'+esc(sessao.user.id+"/respostas/"+r.name)+'" data-nome="'+esc(r.name)+'">Baixar resposta</button>'; });
+      (ev.arquivos||[]).forEach(function(a){
+        html+='<button type="button" data-baixar="'+esc(a.caminho)+'" data-nome="'+esc((a.nome||"arquivo").split("/").pop())+'">Baixar '+esc(a.nome||"arquivo")+'</button>';
+        if(/\.(txt|md|js|jsx|ts|tsx|html|css|json|csv|sql|py|xml|yml|yaml)$/i.test(a.nome||"")) html+='<button type="button" data-ver="'+esc(a.caminho)+'" data-nome="'+esc(a.nome||"arquivo")+'">Ver/copiar '+esc(a.nome||"arquivo")+'</button>';
+      });
+      resp.forEach(function(r){
+        html+='<button type="button" class="primary" data-baixar="'+esc(sessao.user.id+"/respostas/"+r.name)+'" data-nome="'+esc(r.name)+'">Baixar resposta: '+esc(r.name)+'</button>';
+        if(/\.(txt|md|js|jsx|ts|tsx|html|css|json|csv|sql|py|xml|yml|yaml)$/i.test(r.name||"")) html+='<button type="button" class="primary" data-ver="'+esc(sessao.user.id+"/respostas/"+r.name)+'" data-nome="'+esc(r.name)+'">Ver/copiar resposta</button>';
+      });
+      html+='<div data-viewer="'+esc(ev.id)+'"></div>';
       html+='</div></div>';
       return html;
     }).join("");
     Array.prototype.forEach.call(document.querySelectorAll("[data-baixar]"), function(btn){
       btn.addEventListener("click", function(){ baixar(btn.getAttribute("data-baixar"), btn.getAttribute("data-nome")); });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-copiar-resposta]"), function(btn){
+      btn.addEventListener("click", function(){
+        var ev=d.envios.filter(function(x){ return String(x.id)===btn.getAttribute("data-copiar-resposta"); })[0];
+        if(ev && navigator.clipboard) navigator.clipboard.writeText(ev.resposta||"").then(function(){ btn.textContent="Copiado!"; });
+      });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-ver]"), function(btn){
+      btn.addEventListener("click", function(){
+        var caminho=btn.getAttribute("data-ver"), nome=btn.getAttribute("data-nome");
+        var card=btn.closest(".item"), viewer=card ? card.querySelector("[data-viewer]") : null;
+        if(viewer) viewer.innerHTML='<p class="muted">Abrindo '+esc(nome)+'...</p>';
+        fetch(SUPABASE_URL+"/storage/v1/object/ponte/"+caminho,{headers:{apikey:SUPABASE_KEY,Authorization:"Bearer "+sessao.access_token}})
+        .then(function(r){ if(!r.ok) throw new Error("erro "+r.status); return r.text(); })
+        .then(function(texto){
+          if(!viewer) return;
+          viewer.innerHTML='<pre class="resposta">'+esc(texto)+'</pre><div class="row"><button type="button" data-copiar-texto>Copiar tudo</button></div>';
+          var cb=viewer.querySelector("[data-copiar-texto]");
+          if(cb) cb.addEventListener("click", function(){ if(navigator.clipboard) navigator.clipboard.writeText(texto).then(function(){ cb.textContent="Copiado!"; }); });
+        }).catch(function(e){ if(viewer) viewer.innerHTML='<p class="muted">Não consegui abrir: '+esc(e.message)+'</p>'; });
+      });
     });
   }).catch(function(e){
     $("envios").innerHTML='<p class="muted">Não consegui carregar: '+esc(e.message)+'</p>';
