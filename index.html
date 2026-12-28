@@ -35,7 +35,7 @@
 <body>
 <header>
   <h1>🌉 Ponte de Projetos</h1>
-  <p>Envie os arquivos do seu projeto para o Wander e baixe a resposta aqui mesmo.</p>
+  <p>Envie os arquivos do seu projeto direto do computador para o Wander — sem ZIP e sem passar pelo celular — e baixe a resposta aqui mesmo.</p>
 </header>
 <main>
   <div class="card" id="loginCard">
@@ -61,7 +61,7 @@
       <label for="msg">Mensagem para o Wander</label>
       <textarea id="msg" placeholder="O que você quer que eu faça com esses arquivos?"></textarea>
       <label>Arquivos</label>
-      <div class="drop" id="drop"><strong>Arraste os arquivos ou a pasta do projeto para cá</strong><p class="muted">ou toque para escolher</p></div>
+      <div class="drop" id="drop"><strong>Arraste os arquivos ou a pasta do projeto para cá</strong><p class="muted">ou toque para escolher · também pode colar arquivos/imagens com Ctrl+V · sem gerar ZIP</p></div>
       <input type="file" id="picker" multiple hidden>
       <input type="file" id="folderPicker" webkitdirectory hidden>
       <div class="row">
@@ -75,6 +75,7 @@
         <button class="primary" id="enviar" type="button" disabled>Enviar para o Wander</button>
         <button id="sair" type="button">Sair da conta</button>
       </div>
+      <p class="muted" id="progresso"></p>
       <p class="ok" id="done"></p>
     </div>
 
@@ -149,8 +150,8 @@ function addFiles(fileList, paths){
 }
 function render(){
   var total = items.reduce(function(s,it){ return s+it.file.size; },0);
-  $("summary").textContent = items.length ? items.length + " arquivo(s), " + fmtSize(total) + " no total." + (total>50*1048576 ? " ⚠️ Pacote grande: o envio pode demorar." : "") : "Nenhum arquivo ainda.";
-  $("enviar").disabled = items.length===0;
+  $("summary").textContent = items.length ? items.length + " arquivo(s), " + fmtSize(total) + " no total. Eles sobem um a um, direto, sem ZIP." + (total>50*1048576 ? " ⚠️ Envio grande: pode demorar." : "") : "Nenhum arquivo ainda. Você também pode enviar só a mensagem/texto.";
+  $("enviar").disabled = items.length===0 && !$("msg").value.trim();
   $("list").innerHTML = items.map(function(it,idx){
     return '<div class="item"><div class="name">'+esc(it.path)+'</div><div class="meta">'+fmtSize(it.file.size)+'</div>'
       + '<input type="text" placeholder="Observação (opcional)" value="'+esc(it.note)+'" data-note="'+idx+'" style="width:100%;padding:8px;border:1px solid #b9c9e8;border-radius:8px;margin-top:6px">'
@@ -171,6 +172,11 @@ $("pickFiles").addEventListener("click", function(){ $("picker").click(); });
 $("pickFolder").addEventListener("click", function(){ $("folderPicker").click(); });
 $("picker").addEventListener("change", function(){ addFiles(this.files); this.value=""; });
 $("folderPicker").addEventListener("change", function(){ addFiles(this.files); this.value=""; });
+$("msg").addEventListener("input", render);
+document.addEventListener("paste", function(e){
+  if(!sessao || !e.clipboardData || !e.clipboardData.files || !e.clipboardData.files.length) return;
+  addFiles(e.clipboardData.files);
+});
 drop.addEventListener("drop", function(e){
   var dt = e.dataTransfer, entries = [];
   if(dt.items) for(var i=0;i<dt.items.length;i++){ var en = dt.items[i].webkitGetAsEntry && dt.items[i].webkitGetAsEntry(); if(en) entries.push(en); }
@@ -186,70 +192,73 @@ drop.addEventListener("drop", function(e){
   entries.forEach(function(en){ walk(en,""); });
 });
 
-// zip sem compressão
-var CRC_TABLE=null;
-function crc32(bytes){
-  if(!CRC_TABLE){ CRC_TABLE=new Int32Array(256); for(var n=0;n<256;n++){ var c=n; for(var k=0;k<8;k++) c=(c&1)?(0xEDB88320^(c>>>1)):(c>>>1); CRC_TABLE[n]=c; } }
-  var crc=-1; for(var i=0;i<bytes.length;i++) crc=(crc>>>8)^CRC_TABLE[(crc^bytes[i])&0xFF];
-  return (crc^-1)>>>0;
+// envio direto, arquivo por arquivo (sem ZIP)
+function garantirSessao(){
+  if(!sessao) return Promise.reject(new Error("entre na sua conta primeiro"));
+  var exp = sessao.expires_at ? sessao.expires_at*1000 : 0;
+  if(!exp || exp - Date.now() > 60000 || !sessao.refresh_token) return Promise.resolve(sessao);
+  return api("/auth/v1/token?grant_type=refresh_token", {method:"POST", body:JSON.stringify({refresh_token:sessao.refresh_token})})
+    .then(function(s){ salvarSessao(s); return s; });
 }
-function makeZip(entries){
-  var enc=new TextEncoder(), chunks=[], central=[], offset=0, now=new Date();
-  var dosTime=((now.getHours()&31)<<11)|((now.getMinutes()&63)<<5)|((Math.floor(now.getSeconds()/2))&31);
-  var dosDate=(((Math.max(0,now.getFullYear()-1980))&127)<<9)|(((now.getMonth()+1)&15)<<5)|(now.getDate()&31);
-  entries.forEach(function(en){
-    var nameBytes=enc.encode(en.name), crc=crc32(en.data);
-    var local=new DataView(new ArrayBuffer(30));
-    local.setUint32(0,0x04034b50,true); local.setUint16(4,20,true); local.setUint16(6,0x0800,true);
-    local.setUint16(10,dosTime,true); local.setUint16(12,dosDate,true);
-    local.setUint32(14,crc,true); local.setUint32(18,en.data.length,true); local.setUint32(22,en.data.length,true);
-    local.setUint16(26,nameBytes.length,true);
-    chunks.push(new Uint8Array(local.buffer),nameBytes,en.data);
-    var cen=new DataView(new ArrayBuffer(46));
-    cen.setUint32(0,0x02014b50,true); cen.setUint16(4,20,true); cen.setUint16(6,20,true); cen.setUint16(8,0x0800,true);
-    cen.setUint16(12,dosTime,true); cen.setUint16(14,dosDate,true);
-    cen.setUint32(16,crc,true); cen.setUint32(20,en.data.length,true); cen.setUint32(24,en.data.length,true);
-    cen.setUint16(28,nameBytes.length,true); cen.setUint32(42,offset,true);
-    central.push(new Uint8Array(cen.buffer),nameBytes);
-    offset+=30+nameBytes.length+en.data.length;
+function caminhoSeguro(path){
+  return path.split("/").map(function(seg){ return encodeURIComponent(seg); }).join("/");
+}
+function subirArquivo(caminho, blob, tipo){
+  return fetch(SUPABASE_URL+"/storage/v1/object/ponte/"+caminho,{
+    method:"POST",
+    headers:{apikey:SUPABASE_KEY,Authorization:"Bearer "+sessao.access_token,"Content-Type":tipo||"application/octet-stream","x-upsert":"false"},
+    body:blob
+  }).then(function(r){
+    if(!r.ok) return r.text().then(function(t){ throw new Error(t || ("erro "+r.status)); });
   });
-  var centralSize=central.reduce(function(s,c){return s+c.length;},0);
-  var end=new DataView(new ArrayBuffer(22));
-  end.setUint32(0,0x06054b50,true); end.setUint16(8,entries.length,true); end.setUint16(10,entries.length,true);
-  end.setUint32(12,centralSize,true); end.setUint32(16,offset,true);
-  return new Blob(chunks.concat(central,[new Uint8Array(end.buffer)]),{type:"application/zip"});
 }
 
 $("enviar").addEventListener("click", function(){
-  var btn=this; btn.disabled=true; btn.textContent="Enviando...";
+  var btn=this;
   var proj=$("proj").value.trim()||"Projeto sem nome";
   var msg=$("msg").value.trim();
+  if(!items.length && !msg){ alert("Anexe pelo menos um arquivo ou escreva uma mensagem."); return; }
+  btn.disabled=true; btn.textContent="Enviando...";
+  $("done").style.display="none";
   var when=new Date();
-  var enc=new TextEncoder();
+  var pasta=sessao.user.id+"/envios/"+when.getTime()+"-"+slug(proj);
   var readme="# "+proj+"\n\nEnviado pela Ponte de Projetos em "+when.toLocaleString("pt-BR")+".\n\n## Mensagem\n\n"+(msg||"(sem mensagem)")+"\n\n## Arquivos ("+items.length+")\n\n"
     +items.map(function(it){return "- `"+it.path+"` ("+fmtSize(it.file.size)+")"+(it.note?" — "+it.note:"");}).join("\n")+"\n";
-  Promise.all(items.map(function(it){ return it.file.arrayBuffer().then(function(b){ return {name:it.path,data:new Uint8Array(b)}; }); }))
-  .then(function(entries){
-    entries.unshift({name:"LEIA-ME-ponte.md",data:enc.encode(readme)});
-    var blob=makeZip(entries);
-    var nome="ponte-"+slug(proj)+"-"+when.getTime()+".zip";
-    var caminho=sessao.user.id+"/envios/"+nome;
-    return fetch(SUPABASE_URL+"/storage/v1/object/ponte/"+caminho,{
-      method:"POST",
-      headers:{apikey:SUPABASE_KEY,Authorization:"Bearer "+sessao.access_token,"Content-Type":"application/zip"},
-      body:blob
-    }).then(function(r){ if(!r.ok) return r.text().then(function(t){ throw new Error("upload: "+t); }); })
-    .then(function(){
-      return api("/rest/v1/envios",{method:"POST",headers:{Prefer:"return=representation"},
-        body:JSON.stringify({projeto:proj,mensagem:msg,arquivos:[{caminho:caminho,nome:nome,tamanho:blob.size}]})});
-    }).then(function(){ return nome; });
-  }).then(function(nome){
+  var enviados=[];
+  garantirSessao().then(function(){
+    var fila=items.slice();
+    var total=fila.length;
+    function proximo(i){
+      if(i>=total) return Promise.resolve();
+      var it=fila[i];
+      $("progresso").textContent="Enviando arquivo "+(i+1)+" de "+total+": "+it.path;
+      var caminho=pasta+"/arquivos/"+caminhoSeguro(it.path);
+      return subirArquivo(caminho, it.file, it.file.type)
+        .then(function(){
+          enviados.push({caminho:caminho,nome:it.path,tamanho:it.file.size,observacao:it.note||""});
+          return proximo(i+1);
+        })
+        .catch(function(e){ throw new Error("falhou em \""+it.path+"\": "+e.message); });
+    }
+    return proximo(0);
+  }).then(function(){
+    $("progresso").textContent="Registrando o envio...";
+    var caminhoLeia=pasta+"/LEIA-ME-ponte.md";
+    return subirArquivo(caminhoLeia, new Blob([readme],{type:"text/markdown"}), "text/markdown")
+      .then(function(){
+        enviados.unshift({caminho:caminhoLeia,nome:"LEIA-ME-ponte.md",tamanho:readme.length});
+        return api("/rest/v1/envios",{method:"POST",headers:{Prefer:"return=representation"},
+          body:JSON.stringify({projeto:proj,mensagem:msg,arquivos:enviados})});
+      });
+  }).then(function(){
+    $("progresso").textContent="";
     var done=$("done"); done.style.display="block";
-    done.textContent="✅ Enviado! ("+nome+") Agora me avisa aqui na conversa que eu pego e trabalho nele. A resposta aparece aqui embaixo, em Meus envios e respostas.";
-    items=[]; render(); carregarEnvios();
+    done.textContent="✅ Enviado direto, sem ZIP: "+items.length+" arquivo(s) do projeto \""+proj+"\". Agora me avisa aqui na conversa que eu pego e trabalho nele. A resposta aparece aqui embaixo, em Meus envios e respostas.";
+    items=[]; $("msg").value=""; render(); carregarEnvios();
   }).catch(function(e){
-    alert("Não consegui enviar: "+e.message);
-  }).then(function(){ btn.disabled=items.length===0; btn.textContent="Enviar para o Wander"; });
+    $("progresso").textContent="";
+    alert("Não consegui concluir o envio: "+e.message+"\n\nSeus arquivos continuam selecionados aqui. Confira a conexão e toque em Enviar de novo.");
+  }).then(function(){ btn.disabled=items.length===0 && !$("msg").value.trim(); btn.textContent="Enviar para o Wander"; });
 });
 
 function baixar(caminho, nome){
@@ -277,7 +286,7 @@ function carregarEnvios(){
       if(ev.mensagem) html+='<p style="font-size:14px;margin:8px 0 0">'+esc(ev.mensagem)+'</p>';
       if(ev.resposta) html+='<p style="font-size:14px;margin:8px 0 0"><strong>Resposta do Wander:</strong> '+esc(ev.resposta)+'</p>';
       html+='<div class="row">';
-      (ev.arquivos||[]).forEach(function(a){ html+='<button type="button" data-baixar="'+esc(a.caminho)+'" data-nome="'+esc(a.nome||"")+'">Baixar meu envio</button>'; });
+      (ev.arquivos||[]).forEach(function(a){ html+='<button type="button" data-baixar="'+esc(a.caminho)+'" data-nome="'+esc((a.nome||"arquivo").split("/").pop())+'">Baixar '+esc(a.nome||"arquivo")+'</button>'; });
       resp.forEach(function(r){ html+='<button type="button" class="primary" data-baixar="'+esc(sessao.user.id+"/respostas/"+r.name)+'" data-nome="'+esc(r.name)+'">Baixar resposta</button>'; });
       html+='</div></div>';
       return html;
